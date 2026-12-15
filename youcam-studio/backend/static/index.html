@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aparna Agentic Studio</title>
+<style>
+  :root { --ink:#1d1d1f; --muted:#6e6e73; --line:#e3e3e8; --accent:#5b4bdb; --bg:#f7f7fa; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; color:var(--ink); background:var(--bg); }
+  main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  p.sub { color: var(--muted); margin: 0 0 24px; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:20px; }
+  h2 { font-size: 15px; margin: 0 0 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  label { display:block; font-weight:600; font-size:14px; margin: 14px 0 6px; }
+  .features { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
+  .features button { padding:10px 6px; border:1px solid var(--line); background:#fff; border-radius:10px; cursor:pointer; font-size:13px; }
+  .gender { display:flex; gap:10px; margin-top:14px; }
+  .gender button { padding:8px 26px; border-radius:999px; border:1px solid #dcdce2; background:#fff; color:#4a4a55; font-size:16px; font-weight:600; cursor:pointer; }
+  .gender button.on { background:#00a8e0; border-color:#00a8e0; color:#fff; }
+  .features button.on { border-color: var(--accent); background:#efedff; color: var(--accent); font-weight:600; }
+  input[type=file], select { width:100%; font-size:14px; }
+  select { padding:8px; border:1px solid var(--line); border-radius:8px; }
+  .templates { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; max-height: 420px; overflow:auto; }
+  .templates figure { margin:0; border:2px solid transparent; border-radius:10px; cursor:pointer; overflow:hidden; background:#fafafa; }
+  .templates figure.on { border-color: var(--accent); }
+  .templates img { width:100%; aspect-ratio: 3/4; object-fit:cover; display:block; }
+  .templates figcaption { font-size:11px; padding:4px; text-align:center; }
+  .preview { width:100%; max-height:320px; object-fit:contain; border-radius:10px; background:#fafafa; margin-top:8px; }
+  .go { margin-top:20px; width:100%; padding:14px; background:var(--accent); color:#fff; border:0; border-radius:10px; font-size:16px; font-weight:600; cursor:pointer; }
+  .go:disabled { opacity:.5; cursor:wait; }
+  .hidden { display:none; }
+  .status { margin-top:12px; font-size:14px; color:var(--muted); min-height: 20px; }
+  .status.err { color:#c0392b; }
+  .result img { width:100%; border-radius:10px; }
+  .result a { display:inline-block; margin-top:8px; color:var(--accent); }
+  .hint { font-size:12px; color:var(--muted); margin-top:4px; }
+
+</head>
+  .cats { display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap; }
+  .cats button { padding:10px 18px; border-radius:12px; border:1px solid var(--line); background:#fff; font-size:15px; font-weight:600; cursor:pointer; color:#4a4a55; }
+  .cats button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .paint { position:relative; margin-top:8px; }
+  .paint canvas { width:100%; border-radius:10px; touch-action:none; cursor:crosshair; display:block; }
+  .row { display:flex; gap:8px; align-items:center; }
+  textarea { width:100%; min-height:70px; font:inherit; padding:8px; border:1px solid var(--line); border-radius:8px; }
+  input[type=range] { width:100%; }
+  .small { padding:6px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; cursor:pointer; font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Aparna Agentic Studio</h1>
+  <p class="sub">Pick a category and feature, upload a photo, and see the AI result.</p>
+
+  <div class="cats" id="cats"></div>
+
+  <div class="grid">
+    <form id="form" class="card">
+      <h2>1. Feature</h2>
+      <div class="features" id="features"></div>
+      <div class="gender hidden" id="gender">
+        <button type="button" data-g="female" class="on">Female</button>
+        <button type="button" data-g="male">Male</button>
+      </div>
+
+      <div id="photoBox">
+        <h2 style="margin-top:22px">2. Your photo</h2>
+        <input type="file" name="photo" id="photo" accept="image/jpeg,image/png">
+        <div class="hint">JPG or PNG under 10 MB.</div>
+        <img id="photoPreview" class="preview hidden" alt="">
+      </div>
+
+      <h2 style="margin-top:22px" id="optsTitle">3. Options</h2>
+
+      <div data-for="headshot studio avatar hairstyle tryon_style bg_change">
+        <label id="tplLabel">Style</label>
+        <select id="tplCat" style="margin-bottom:8px"></select>
+        <div class="templates" id="templates"></div>
+        <div class="hint" id="tplHint"></div>
+      </div>
+
+      <div data-for="bg_change">
+        <label>Or describe a background (optional)</label>
+        <textarea name="prompt" placeholder="e.g. a sunny beach at golden hour"></textarea>
+        <div class="hint">If you type here, the description is used instead of the selected style.</div>
+      </div>
+
+      <div data-for="generate">
+        <label>Describe the image</label>
+        <textarea name="prompt" placeholder="e.g. a cozy reading nook with plants, warm light"></textarea>
+        <label>Size</label>
+        <select name="size">
+          <option value="1328*1328">Square</option>
+          <option value="1664*928">Landscape 16:9</option>
+          <option value="1472*1104">Landscape 4:3</option>
+          <option value="1104*1472">Portrait 3:4</option>
+          <option value="928*1664">Portrait 9:16</option>
+        </select>
+      </div>
+
+      <div data-for="edit_prompt">
+        <label>Describe the edit</label>
+        <textarea name="prompt" placeholder="e.g. make it look like a watercolor painting"></textarea>
+      </div>
+
+      <div data-for="remove_object replace">
+        <label>Paint over the area</label>
+        <div class="hint">Upload a photo above, then brush over the object.</div>
+        <div class="paint"><canvas id="paint"></canvas></div>
+        <div class="row" style="margin-top:6px">
+          <span class="hint">Brush</span><input type="range" id="brush" min="10" max="120" value="40">
+          <button type="button" class="small" id="clearMask">Clear</button>
+        </div>
+      </div>
+
+      <div data-for="replace">
+        <label>What should appear there?</label>
+        <textarea name="prompt" placeholder="e.g. a vase of sunflowers"></textarea>
+      </div>
+
+      <div data-for="extend">
+        <label>Extend to</label>
+        <select name="ratio">
+          <option value="square">Square 1:1</option>
+          <option value="landscape">Landscape 16:9</option>
+          <option value="wide">Landscape 4:3</option>
+          <option value="portrait">Portrait 9:16</option>
+          <option value="tall">Portrait 3:4</option>
+        </select>
+      </div>
+
+      <div data-for="bg_blur">
+        <label>Blur strength</label>
+        <input type="range" name="intensity" min="0" max="100" value="60">
+      </div>
+
+      <div data-for="enhance">
+        <label>Upscale</label>
+        <select name="scale">
+          <option value="1">1x (clean up only)</option>
+          <option value="2" selected>2x</option>
+          <option value="4">4x</option>
+        </select>
+      </div>
+
+      <div data-for="face_swap">
+        <label>Face to swap in</label>
+        <input type="file" name="reference" accept="image/jpeg,image/png">
+      </div>
+
+      <div data-for="tryon_garment">
+        <label>Garment photo</label>
+        <input type="file" name="reference" accept="image/jpeg,image/png">
+        <div class="hint">Front-facing product shot of a single garment.</div>
+        <label>Garment type</label>
+        <select name="garment_category">
+          <option value="auto">Detect automatically</option>
+          <option value="upper_body">Top</option>
+          <option value="lower_body">Bottom</option>
+          <option value="full_body">Full outfit / dress</option>
+          <option value="outer">Outerwear</option>
+          <option value="shoes">Shoes</option>
+        </select>
+      </div>
+
+      <div data-for="mix_match">
+        <label>Top garment photo</label>
+        <input type="file" name="reference" accept="image/jpeg,image/png">
+        <label>Bottom garment photo</label>
+        <input type="file" name="bottom" accept="image/jpeg,image/png">
+      </div>
+
+      <div data-for="colorize color_correct lighting bg_remove watermark">
+        <div class="hint">No options needed. Just upload a photo and click Transform.</div>
+      </div>
+
+      <button class="go" id="go" type="submit">Transform</button>
+      <div class="status" id="status"></div>
+    </form>
+
+    <section class="card result">
+      <h2>Result</h2>
+      <div id="result"><p class="hint">Your result will appear here.</p></div>
+    </section>
+  </div>
+</main>
+
+<script>
+const CATEGORIES = {
+  'AI Photo Editing': [
+    ['enhance', 'Enhance'], ['colorize', 'Colorize'], ['color_correct', 'Color correction'],
+    ['lighting', 'Lighting'], ['bg_remove', 'Background removal'], ['bg_blur', 'Background blur'],
+    ['bg_change', 'Background change'], ['remove_object', 'Object removal'], ['replace', 'AI replace'],
+    ['extend', 'Image extender'], ['watermark', 'Watermark removal'], ['edit_prompt', 'Edit with a prompt'],
+    ['generate', 'Image generator'],
+  ],
+  'AI Image': [['headshot', 'AI headshot']],
+  'AI Portrait': [
+    ['studio', 'AI studio photo'], ['avatar', 'AI avatar'], ['hairstyle', 'AI hairstyle'],
+    ['face_swap', 'Face swap'], ['tryon_style', 'Try-on: style'], ['tryon_garment', 'Try-on: my garment'],
+    ['mix_match', 'Mix & match'],
+  ],
+};
+const STYLE = { headshot: 'Headshot style', studio: 'Studio photo style', avatar: 'Avatar style',
+  hairstyle: 'Hairstyle', tryon_style: 'Clothing style', bg_change: 'Background' };
+const GENDERED = new Set(['headshot', 'studio', 'avatar', 'hairstyle', 'tryon_style']);
+const NO_PHOTO = new Set(['generate']);
+const MASKED = new Set(['remove_object', 'replace']);
+
+const form = document.getElementById('form');
+const statusEl = document.getElementById('status');
+const tplBox = document.getElementById('templates');
+let category = 'AI Photo Editing';
+let feature = 'enhance';
+let gender = 'female';
+let templateId = null;
+const tplCache = {};
+
+function el(tag, text, attrs = {}) { const e = document.createElement(tag); if (text) e.textContent = text; Object.assign(e.dataset, attrs); return e; }
+
+function renderCats() {
+  const box = document.getElementById('cats'); box.innerHTML = '';
+  Object.keys(CATEGORIES).forEach(c => {
+    const b = el('button', c); b.type = 'button'; b.classList.toggle('on', c === category);
+    b.onclick = () => { category = c; feature = CATEGORIES[c][0][0]; renderCats(); };
+    box.appendChild(b);
+  });
+  renderFeatures();
+}
+
+function renderFeatures() {
+  const box = document.getElementById('features'); box.innerHTML = '';
+  CATEGORIES[category].forEach(([id, label]) => {
+    const b = el('button', label); b.type = 'button'; b.classList.toggle('on', id === feature);
+    b.onclick = () => { feature = id; renderFeatures(); };
+    box.appendChild(b);
+  });
+  showSections();
+}
+
+function showSections() {
+  document.querySelectorAll('[data-for]').forEach(s => {
+    const on = s.dataset.for.split(' ').includes(feature);
+    s.classList.toggle('hidden', !on);
+    s.querySelectorAll('input,select,textarea').forEach(i => i.disabled = !on);
+  });
+  document.getElementById('photoBox').classList.toggle('hidden', NO_PHOTO.has(feature));
+  document.getElementById('optsTitle').textContent = NO_PHOTO.has(feature) ? '2. Options' : '3. Options';
+  document.getElementById('gender').classList.toggle('hidden', !GENDERED.has(feature));
+  document.getElementById('photoPreview').style.display = MASKED.has(feature) ? 'none' : '';
+  if (STYLE[feature]) loadTemplates(feature);
+  if (MASKED.has(feature)) setupCanvas();
+}
+
+async function loadTemplates(feat) {
+  templateId = null;
+  const g = GENDERED.has(feat) ? gender : 'female';
+  const kind = `${feat}:${g}`;
+  document.getElementById('tplLabel').textContent = STYLE[feat];
+  tplBox.innerHTML = '<span class="hint">Loading styles…</span>';
+  try {
+    if (!tplCache[kind]) {
+      const r = await fetch(`/api/templates/${feat}?gender=${g}`);
+      if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+      tplCache[kind] = (await r.json()).templates || [];
+    }
+    if (feat !== feature) return;
+    const cats = ['All styles', ...new Set(tplCache[kind].map(t => t.category_name).filter(Boolean))];
+    const sel = document.getElementById('tplCat'); sel.innerHTML = '';
+    cats.forEach(c => sel.appendChild(el('option', c)));
+    sel.onchange = () => renderTemplates(kind, sel.value);
+    renderTemplates(kind, 'All styles');
+  } catch (e) {
+    tplBox.innerHTML = ''; const s = el('span', `Couldn't load styles: ${e.message}`); s.className = 'status err'; tplBox.appendChild(s);
+  }
+}
+
+function renderTemplates(kind, cat) {
+  tplBox.innerHTML = '';
+  const list = tplCache[kind].filter(t => cat === 'All styles' || t.category_name === cat);
+  list.forEach(t => {
+    const fig = document.createElement('figure');
+    const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.src = t.thumb;
+    fig.appendChild(img); fig.appendChild(el('figcaption', t.title || t.category_name || ''));
+    if (t.id === templateId) fig.classList.add('on');
+    fig.onclick = () => { templateId = t.id; tplBox.querySelectorAll('figure').forEach(f => f.classList.remove('on')); fig.classList.add('on'); };
+    tplBox.appendChild(fig);
+  });
+  document.getElementById('tplHint').textContent = `${list.length} styles`;
+  if (!list.length) tplBox.innerHTML = '<span class="hint">No styles returned.</span>';
+}
+
+document.getElementById('gender').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  gender = b.dataset.g;
+  document.querySelectorAll('#gender button').forEach(x => x.classList.toggle('on', x === b));
+  loadTemplates(feature);
+};
+
+// ----- mask painting (object removal / replace) -----
+const paint = document.getElementById('paint');
+const mask = document.createElement('canvas');  // full-resolution black/white mask
+let photoImg = null, drawing = false;
+
+function setupCanvas() {
+  if (!photoImg) { paint.width = 600; paint.height = 200; const c = paint.getContext('2d'); c.fillStyle = '#f2f2f6'; c.fillRect(0, 0, 600, 200); return; }
+  paint.width = photoImg.naturalWidth; paint.height = photoImg.naturalHeight;
+  mask.width = photoImg.naturalWidth; mask.height = photoImg.naturalHeight;
+  const m = mask.getContext('2d'); m.fillStyle = '#000'; m.fillRect(0, 0, mask.width, mask.height);
+  redraw();
+}
+function redraw() { paint.getContext('2d').drawImage(photoImg, 0, 0); }
+function strokeAt(ev) {
+  if (!photoImg) return;
+  const r = paint.getBoundingClientRect();
+  const x = (ev.clientX - r.left) * paint.width / r.width, y = (ev.clientY - r.top) * paint.height / r.height;
+  const size = +document.getElementById('brush').value * paint.width / r.width;
+  const m = mask.getContext('2d'); m.fillStyle = '#fff'; m.beginPath(); m.arc(x, y, size / 2, 0, Math.PI * 2); m.fill();
+  const c = paint.getContext('2d'); c.fillStyle = 'rgba(255,59,107,0.35)'; c.beginPath(); c.arc(x, y, size / 2, 0, Math.PI * 2); c.fill();
+}
+paint.onpointerdown = e => { drawing = true; paint.setPointerCapture(e.pointerId); strokeAt(e); };
+paint.onpointermove = e => { if (drawing) strokeAt(e); };
+paint.onpointerup = () => { drawing = false; };
+document.getElementById('clearMask').onclick = () => setupCanvas();
+
+document.getElementById('photo').onchange = e => {
+  const f = e.target.files[0]; const img = document.getElementById('photoPreview');
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  img.src = url; img.classList.remove('hidden');
+  const im = new Image(); im.onload = () => { photoImg = im; if (MASKED.has(feature)) setupCanvas(); }; im.src = url;
+};
+
+form.onsubmit = async e => {
+  e.preventDefault();
+  const fd = new FormData(form);
+  fd.set('feature', feature);
+  if (templateId) fd.set('template_id', templateId);
+  const err = msg => { statusEl.className = 'status err'; statusEl.textContent = msg; };
+  if (!NO_PHOTO.has(feature) && !document.getElementById('photo').files.length) return err('Upload a photo first.');
+  if (STYLE[feature] && !templateId && !(feature === 'bg_change' && (fd.get('prompt') || '').trim())) return err('Pick a style first.');
+  if (MASKED.has(feature)) {
+    const blob = await new Promise(r => mask.toBlob(r, 'image/png'));
+    if (!blob) return err('Paint over the area first.');
+    fd.set('mask', blob, 'mask.png');
+  }
+  const go = document.getElementById('go');
+  go.disabled = true; statusEl.className = 'status';
+  statusEl.textContent = 'Working… this usually takes 10 to 60 seconds.';
+  try {
+    const r = await fetch('/api/transform', { method: 'POST', body: fd });
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || r.statusText);
+    const out = document.getElementById('result'); out.innerHTML = '';
+    body.urls.forEach(u => {
+      const img = document.createElement('img'); img.src = u; out.appendChild(img);
+      const a = el('a', 'Open full size (link expires in 2 hours)'); a.href = u; a.target = '_blank'; out.appendChild(a);
+    });
+    statusEl.textContent = 'Done.';
+  } catch (ex) { err(ex.message); } finally { go.disabled = false; }
+};
+
+renderCats();
+</script>
+</body>
+</html>
