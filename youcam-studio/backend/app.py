@@ -22,7 +22,7 @@ HERE = pathlib.Path(__file__).parent
 MAX_BYTES = 10 * 1024 * 1024  # YouCam limit: 10 MB, jpg/png
 ALLOWED = {"image/jpeg", "image/png"}
 
-app = FastAPI(title="YouCam Studio")
+app = FastAPI(title="Aparna Agentic Studio")
 
 # Optional password protection for hosted deployments: set APP_PASSWORD and
 # the browser asks for it (any username). Leave unset for local use.
@@ -41,7 +41,7 @@ async def require_password(request: Request, call_next):
             except Exception:
                 ok = False
         if not ok:
-            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="YouCam Studio"'})
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Aparna Agentic Studio"'})
     return await call_next(request)
 
 
