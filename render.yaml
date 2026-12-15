@@ -1,0 +1,17 @@
+# One-click hosting for YouCam Studio on Render (https://render.com).
+# Render asks for the two secret values when you deploy; they are never stored in this repo.
+services:
+  - type: web
+    name: youcam-studio
+    runtime: python
+    plan: free
+    rootDir: youcam-studio/backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: YOUCAM_API_KEY
+        sync: false
+      - key: APP_PASSWORD
+        sync: false

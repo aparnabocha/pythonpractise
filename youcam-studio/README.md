@@ -4,7 +4,18 @@ A simple web app: upload a portrait, pick a YouCam feature, and see the result.
 
 Features: AI headshot, face swap, virtual try-on (preset style or your own garment photo), mix & match (top + bottom), and enhance.
 
-## Run it on your laptop
+## Option A: host it online (Render, free tier)
+
+1. Merge PR 1 so `render.yaml` is on `main`.
+2. Open https://dashboard.render.com/blueprints, click **New Blueprint Instance**, connect GitHub and pick `pythonpractise`.
+3. When Render asks for values:
+   - `YOUCAM_API_KEY`: your key from the YouCam API Console
+   - `APP_PASSWORD`: any password you choose. The browser asks for it, with any username, so strangers can't spend your units.
+4. Click **Apply**. In a few minutes you get a link like `https://youcam-studio-xxxx.onrender.com`.
+
+The free tier sleeps when idle, so the first visit after a while takes about 30 seconds.
+
+## Option B: run it on your laptop
 
 You need Python 3.10 or newer.
 

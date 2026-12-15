@@ -4,11 +4,14 @@ Run:  uvicorn app:app --reload   then open http://localhost:8000
 """
 from __future__ import annotations
 
+import base64
+import os
 import pathlib
+import secrets
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response
 
 load_dotenv()  # reads YOUCAM_API_KEY from a local .env file if present
 
@@ -19,6 +22,26 @@ MAX_BYTES = 10 * 1024 * 1024  # YouCam limit: 10 MB, jpg/png
 ALLOWED = {"image/jpeg", "image/png"}
 
 app = FastAPI(title="YouCam Studio")
+
+# Optional password protection for hosted deployments: set APP_PASSWORD and
+# the browser asks for it (any username). Leave unset for local use.
+APP_PASSWORD = os.getenv("APP_PASSWORD")
+
+
+@app.middleware("http")
+async def require_password(request: Request, call_next):
+    if APP_PASSWORD:
+        ok = False
+        auth = request.headers.get("authorization", "")
+        if auth.startswith("Basic "):
+            try:
+                _, _, pw = base64.b64decode(auth[6:]).decode().partition(":")
+                ok = secrets.compare_digest(pw, APP_PASSWORD)
+            except Exception:
+                ok = False
+        if not ok:
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="YouCam Studio"'})
+    return await call_next(request)
 
 
 @app.get("/")
