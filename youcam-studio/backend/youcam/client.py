@@ -56,6 +56,8 @@ STYLE_FEATURES: dict[str, StyleFeature] = {
     "hairstyle": StyleFeature("AI hairstyle", "/s2s/v2.1/task/template/hair-transfer", "hair-transfer",
                               version="v2.1"),
     # Template try-ons fail without garment_category (verified live).
+    "bg_change": StyleFeature("AI background change", "/s2s/v2.0/task/template/bg-replace", "bg-replace",
+                              extra={"type": "template"}),
     "tryon_style": StyleFeature("Virtual try-on", "/s2s/v2.0/task/template/cloth", "cloth",
                                 extra={"garment_category": "auto"}),
 }
@@ -70,6 +72,19 @@ def template_gender(t: dict) -> str:
     if tid.startswith("male_") or tid.startswith("m_") or "masculine" in tid or cat == "male":
         return "male"
     return "any"
+
+
+def result_urls(res: Any) -> list[str]:
+    """Results come back as {url}, {output:[{url}]}, or a list, depending on the feature."""
+    if isinstance(res, dict):
+        if res.get("url"):
+            return [res["url"]]
+        for key in ("output", "urls", "results", "images"):
+            if isinstance(res.get(key), list):
+                return result_urls(res[key])
+    if isinstance(res, list):
+        return [u for item in res for u in (result_urls(item) if not isinstance(item, str) else [item])]
+    raise YouCamError(f"No image in result: {str(res)[:200]}")
 
 
 class YouCamClient:
@@ -161,12 +176,15 @@ class YouCamClient:
                 break
         return out
 
-    async def run_style(self, style: "StyleFeature", photo: UploadedFile, template_id: str) -> list[str]:
-        payload = {"src_file_id": photo.file_id, "template_id": template_id, **style.extra}
-        res = await self.run_task(style.task, payload, style.version)
-        if isinstance(res, dict) and "url" in res:
-            return [res["url"]]
-        return [o["url"] for o in res.get("output", [])]
+    async def run_style(
+        self, style: "StyleFeature", photo: UploadedFile, template_id: str, overrides: dict | None = None
+    ) -> list[str]:
+        payload = {"src_file_id": photo.file_id, "template_id": template_id, **style.extra, **(overrides or {})}
+        return result_urls(await self.run_task(style.task, payload, style.version))
+
+    async def run_simple(self, task: str, payload: dict[str, Any]) -> list[str]:
+        """Run any v2.0 task (e.g. 'colorize', 'sod', 'bg-blur') and return result URLs."""
+        return result_urls(await self.run_task(task, payload))
 
     async def enhance(self, photo: UploadedFile, scale: int = 2) -> list[str]:
         if scale not in (1, 2, 4):

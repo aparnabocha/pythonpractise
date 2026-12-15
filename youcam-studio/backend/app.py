@@ -5,12 +5,14 @@ Run:  uvicorn app:app --reload   then open http://localhost:8000
 from __future__ import annotations
 
 import base64
+import io
 import os
 import pathlib
 import secrets
 import time
 
 from dotenv import load_dotenv
+from PIL import Image
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
@@ -96,26 +98,101 @@ async def _upload(yc: YouCamClient, f: UploadFile | None, label: str, file_path:
     return await yc.upload(data, f.filename, file_path)
 
 
+# Photo-editing features that need only the photo (plus simple options).
+SIMPLE_TASKS = {
+    "colorize": "colorize",
+    "color_correct": "colorize/color-correct",
+    "lighting": "lighting",
+    "bg_remove": "sod",
+    "watermark": "wmk-removal",
+}
+
+# Image extender presets: target aspect ratio (w, h).
+EXTEND_RATIOS = {"square": (1, 1), "landscape": (16, 9), "portrait": (9, 16), "wide": (4, 3), "tall": (3, 4)}
+
+
+def extender_payload(width: int, height: int, ratio: str) -> dict:
+    rw, rh = EXTEND_RATIOS.get(ratio, (1, 1))
+    out_w, out_h = width, height
+    if width * rh > height * rw:  # image is wider than target: add height
+        out_h = round(width * rh / rw)
+    else:
+        out_w = round(height * rw / rh)
+    if out_w == width and out_h == height:  # already that ratio: extend 25% on every side
+        out_w, out_h = round(width * 1.5), round(height * 1.5)
+    scale = min(1.0, 4096 / max(out_w, out_h))  # API max side is 4096
+    out_w, out_h = int(out_w * scale), int(out_h * scale)
+    in_w, in_h = int(width * scale), int(height * scale)
+    return {
+        "output_width": out_w, "output_height": out_h,
+        "input_x": (out_w - in_w) // 2, "input_y": (out_h - in_h) // 2,
+        "input_width": in_w, "input_height": in_h,
+        "crop_input_x": 0, "crop_input_y": 0, "crop_input_width": width, "crop_input_height": height,
+    }
+
+
 @app.post("/api/transform")
 async def transform(
     feature: str = Form(...),
-    photo: UploadFile = File(...),
+    photo: UploadFile | None = File(None),
     reference: UploadFile | None = File(None),  # face (face swap) or garment (try-on)
     bottom: UploadFile | None = File(None),  # mix & match bottom garment
+    mask: UploadFile | None = File(None),  # painted area for object removal / replace
     template_id: str | None = Form(None),
     garment_category: str = Form("auto"),
     scale: int = Form(2),
+    intensity: int = Form(60),
+    prompt: str = Form(""),
+    ratio: str = Form("square"),
+    size: str = Form("1328*1328"),
 ):
+    prompt = prompt.strip()
     try:
         async with YouCamClient() as yc:
+            if feature == "generate":  # text to image: no photo needed
+                if not prompt:
+                    raise HTTPException(400, "Describe the image you want.")
+                urls = await yc.run_simple(
+                    "text-to-image/youcam", {"model": "youcam-image-v2", "prompt": prompt, "size": size}
+                )
+                return {"urls": urls}
+
             style = STYLE_FEATURES.get(feature)
-            src = await _upload(yc, photo, "portrait photo", style.file_path if style else "/s2s/v2.0/file")
-            if style:
+            raw = await photo.read() if photo and photo.filename else b""
+            if photo:
+                await photo.seek(0)
+            src = await _upload(yc, photo, "photo", style.file_path if style else "/s2s/v2.0/file")
+            base = {"src_file_id": src.file_id}
+
+            if feature == "bg_change" and prompt:
+                urls = await yc.run_simple("bg-replace", {**base, "type": "prompt", "prompt": prompt})
+            elif style:
                 if not template_id:
                     raise HTTPException(400, "Pick a style first.")
                 urls = await yc.run_style(style, src, template_id)
+            elif feature in SIMPLE_TASKS:
+                urls = await yc.run_simple(SIMPLE_TASKS[feature], base)
             elif feature == "enhance":
                 urls = await yc.enhance(src, scale)
+            elif feature == "bg_blur":
+                urls = await yc.run_simple("bg-blur", {**base, "intensity": max(0, min(100, intensity))})
+            elif feature == "extend":
+                w, h = Image.open(io.BytesIO(raw)).size
+                urls = await yc.run_simple("out-paint", {**base, **extender_payload(w, h, ratio)})
+            elif feature in ("remove_object", "replace"):
+                m = await _upload(yc, mask, "painted area")
+                if feature == "remove_object":
+                    urls = await yc.run_simple("generative-fill", {**base, "msk_file_id": m.file_id})
+                else:
+                    if not prompt:
+                        raise HTTPException(400, "Describe what to put in the painted area.")
+                    urls = await yc.run_simple("obj-replace", {**base, "msk_file_id": m.file_id, "prompt": prompt})
+            elif feature == "edit_prompt":
+                if not prompt:
+                    raise HTTPException(400, "Describe the edit you want.")
+                urls = await yc.run_simple(
+                    "image-to-image/youcam", {"src_file_ids": [src.file_id], "model": "youcam-image-v2", "prompt": prompt}
+                )
             elif feature == "face_swap":
                 face = await _upload(yc, reference, "face photo")
                 urls = await yc.face_swap(src, face)
