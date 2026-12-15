@@ -112,9 +112,24 @@ class YouCamClient:
             params["starting_token"] = starting_token
         return (await self._request("GET", f"/s2s/v2.0/task/template/{kind}", params=params))["data"]
 
+    async def list_all_templates(self, kind: str, max_pages: int = 50) -> list[dict]:
+        """Follow next_token until every template of this kind is fetched."""
+        out: list[dict] = []
+        token = None
+        for _ in range(max_pages):
+            page = await self.list_templates(kind, starting_token=token)
+            out += page.get("templates", [])
+            token = page.get("next_token")
+            if not token:
+                break
+        return out
+
     async def try_on_style(self, person: UploadedFile, template_id: str) -> list[str]:
         """Try on one of YouCam's preset clothing styles (V2.0 templates)."""
-        res = await self.run_task("cloth", {"src_file_id": person.file_id, "template_id": template_id})
+        # The API rejects template try-ons without garment_category (verified live).
+        res = await self.run_task(
+            "cloth", {"src_file_id": person.file_id, "template_id": template_id, "garment_category": "auto"}
+        )
         return [res["url"]]
 
     async def headshot(self, photo: UploadedFile, template_id: str) -> list[str]:

@@ -8,6 +8,7 @@ import base64
 import os
 import pathlib
 import secrets
+import time
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
@@ -49,15 +50,32 @@ def index() -> FileResponse:
     return FileResponse(HERE / "static" / "index.html")
 
 
+def is_feminine(kind: str, t: dict) -> bool:
+    tid = t.get("id", "")
+    if kind == "headshot":
+        return tid.startswith("female_")
+    return "feminine" in tid or t.get("category_name") == "Feminine"
+
+
+_template_cache: dict[str, tuple[float, list[dict]]] = {}
+CACHE_SECONDS = 6 * 3600
+
+
 @app.get("/api/templates/{kind}")
-async def templates(kind: str, starting_token: str | None = None):
+async def templates(kind: str):
+    """All feminine templates of a kind, across every page, cached for 6 hours."""
     if kind not in ("headshot", "cloth"):
         raise HTTPException(404, "Unknown template kind")
+    cached = _template_cache.get(kind)
+    if cached and time.time() - cached[0] < CACHE_SECONDS:
+        return {"templates": cached[1]}
     try:
         async with YouCamClient() as yc:
-            return await yc.list_templates(kind, starting_token=starting_token)
+            items = [t for t in await yc.list_all_templates(kind) if is_feminine(kind, t)]
     except YouCamError as e:
         raise HTTPException(502, str(e))
+    _template_cache[kind] = (time.time(), items)
+    return {"templates": items}
 
 
 async def _upload(yc: YouCamClient, f: UploadFile | None, label: str, file_path: str = "/s2s/v2.0/file") -> UploadedFile:

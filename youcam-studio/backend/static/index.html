@@ -21,7 +21,7 @@
   .features button.on { border-color: var(--accent); background:#efedff; color: var(--accent); font-weight:600; }
   input[type=file], select { width:100%; font-size:14px; }
   select { padding:8px; border:1px solid var(--line); border-radius:8px; }
-  .templates { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; max-height: 260px; overflow:auto; }
+  .templates { display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; max-height: 420px; overflow:auto; }
   .templates figure { margin:0; border:2px solid transparent; border-radius:10px; cursor:pointer; overflow:hidden; background:#fafafa; }
   .templates figure.on { border-color: var(--accent); }
   .templates img { width:100%; aspect-ratio: 3/4; object-fit:cover; display:block; }
@@ -61,6 +61,7 @@
 
       <div data-for="headshot tryon_style">
         <label id="tplLabel">Style</label>
+        <select id="tplCat" style="margin-bottom:8px"></select>
         <div class="templates" id="templates"></div>
         <div class="hint" id="tplHint"></div>
       </div>
@@ -135,23 +136,35 @@ async function loadTemplates(kind) {
   tplBox.innerHTML = '<span class="hint">Loading styles…</span>';
   try {
     if (!tplCache[kind]) {
-      const r = await fetch(`/api/templates/${kind}`);
+      const r = await fetch(`/api/templates/${kind}`);  // all feminine styles
       if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
       tplCache[kind] = (await r.json()).templates || [];
     }
-    tplBox.innerHTML = '';
-    tplCache[kind].forEach(t => {
-      const fig = document.createElement('figure');
-      fig.innerHTML = `<img loading="lazy" alt=""><figcaption></figcaption>`;
-      fig.querySelector('img').src = t.thumb;
-      fig.querySelector('figcaption').textContent = t.title || t.category_name || '';
-      fig.onclick = () => { templateId = t.id; tplBox.querySelectorAll('figure').forEach(f => f.classList.remove('on')); fig.classList.add('on'); };
-      tplBox.appendChild(fig);
-    });
-    if (!tplCache[kind].length) tplBox.innerHTML = '<span class="hint">No styles returned.</span>';
+    const cats = ['All styles', ...new Set(tplCache[kind].map(t => t.category_name).filter(Boolean))];
+    const sel = document.getElementById('tplCat');
+    sel.innerHTML = '';
+    cats.forEach(c => { const o = document.createElement('option'); o.textContent = c; sel.appendChild(o); });
+    sel.onchange = () => renderTemplates(kind, sel.value);
+    renderTemplates(kind, 'All styles');
   } catch (e) {
     tplBox.innerHTML = `<span class="status err">Couldn't load styles: ${e.message}</span>`;
   }
+}
+
+function renderTemplates(kind, cat) {
+  tplBox.innerHTML = '';
+  const list = tplCache[kind].filter(t => cat === 'All styles' || t.category_name === cat);
+  list.forEach(t => {
+    const fig = document.createElement('figure');
+    fig.innerHTML = `<img loading="lazy" alt=""><figcaption></figcaption>`;
+    fig.querySelector('img').src = t.thumb;
+    fig.querySelector('figcaption').textContent = t.title || t.category_name || '';
+    if (t.id === templateId) fig.classList.add('on');
+    fig.onclick = () => { templateId = t.id; tplBox.querySelectorAll('figure').forEach(f => f.classList.remove('on')); fig.classList.add('on'); };
+    tplBox.appendChild(fig);
+  });
+  document.getElementById('tplHint').textContent = `${list.length} styles`;
+  if (!list.length) tplBox.innerHTML = '<span class="hint">No styles returned.</span>';
 }
 
 document.getElementById('features').onclick = e => {
