@@ -37,7 +37,7 @@ async def templates(kind: str, starting_token: str | None = None):
         raise HTTPException(502, str(e))
 
 
-async def _upload(yc: YouCamClient, f: UploadFile | None, label: str) -> UploadedFile:
+async def _upload(yc: YouCamClient, f: UploadFile | None, label: str, file_path: str = "/s2s/v2.0/file") -> UploadedFile:
     if f is None or not f.filename:
         raise HTTPException(400, f"Please upload the {label}.")
     if f.content_type not in ALLOWED:
@@ -45,7 +45,7 @@ async def _upload(yc: YouCamClient, f: UploadFile | None, label: str) -> Uploade
     data = await f.read()
     if len(data) > MAX_BYTES:
         raise HTTPException(400, f"The {label} must be under 10 MB.")
-    return await yc.upload(data, f.filename)
+    return await yc.upload(data, f.filename, file_path)
 
 
 @app.post("/api/transform")
@@ -60,7 +60,9 @@ async def transform(
 ):
     try:
         async with YouCamClient() as yc:
-            src = await _upload(yc, photo, "portrait photo")
+            # Headshot uses its own File API path (verified live 2026-12-15).
+            src_path = "/s2s/v2.0/file/headshot" if feature == "headshot" else "/s2s/v2.0/file"
+            src = await _upload(yc, photo, "portrait photo", src_path)
             if feature == "headshot":
                 if not template_id:
                     raise HTTPException(400, "Pick a headshot style.")
