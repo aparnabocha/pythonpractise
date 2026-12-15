@@ -18,6 +18,9 @@
   label { display:block; font-weight:600; font-size:14px; margin: 14px 0 6px; }
   .features { display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; }
   .features button { padding:10px 6px; border:1px solid var(--line); background:#fff; border-radius:10px; cursor:pointer; font-size:13px; }
+  .gender { display:flex; gap:10px; margin-top:14px; }
+  .gender button { padding:8px 26px; border-radius:999px; border:1px solid #dcdce2; background:#fff; color:#4a4a55; font-size:16px; font-weight:600; cursor:pointer; }
+  .gender button.on { background:#00a8e0; border-color:#00a8e0; color:#fff; }
   .features button.on { border-color: var(--accent); background:#efedff; color: var(--accent); font-weight:600; }
   input[type=file], select { width:100%; font-size:14px; }
   select { padding:8px; border:1px solid var(--line); border-radius:8px; }
@@ -52,14 +55,22 @@
       <h2 style="margin-top:22px">2. Feature</h2>
       <div class="features" id="features">
         <button type="button" data-f="headshot" class="on">AI headshot</button>
-        <button type="button" data-f="face_swap">Face swap</button>
+        <button type="button" data-f="studio">AI studio photo</button>
+        <button type="button" data-f="avatar">AI avatar</button>
+        <button type="button" data-f="hairstyle">AI hairstyle</button>
         <button type="button" data-f="tryon_style">Try-on: style</button>
+        <button type="button" data-f="face_swap">Face swap</button>
         <button type="button" data-f="tryon_garment">Try-on: my garment</button>
         <button type="button" data-f="mix_match">Mix &amp; match</button>
         <button type="button" data-f="enhance">Enhance</button>
       </div>
 
-      <div data-for="headshot tryon_style">
+      <div class="gender hidden" id="gender">
+        <button type="button" data-g="female" class="on">Female</button>
+        <button type="button" data-g="male">Male</button>
+      </div>
+
+      <div data-for="headshot studio avatar hairstyle tryon_style">
         <label id="tplLabel">Style</label>
         <select id="tplCat" style="margin-bottom:8px"></select>
         <div class="templates" id="templates"></div>
@@ -118,6 +129,8 @@ const form = document.getElementById('form');
 const statusEl = document.getElementById('status');
 const tplBox = document.getElementById('templates');
 let feature = 'headshot';
+let gender = 'female';
+const STYLE = { headshot: 'Headshot style', studio: 'Studio photo style', avatar: 'Avatar style', hairstyle: 'Hairstyle', tryon_style: 'Clothing style' };
 let templateId = null;
 const tplCache = {};
 
@@ -127,16 +140,18 @@ function showSections() {
     el.classList.toggle('hidden', !on);
     el.querySelectorAll('input,select').forEach(i => i.disabled = !on);
   });
-  if (feature === 'headshot' || feature === 'tryon_style') loadTemplates(feature === 'headshot' ? 'headshot' : 'cloth');
+  document.getElementById('gender').classList.toggle('hidden', !STYLE[feature]);
+  if (STYLE[feature]) loadTemplates(feature);
 }
 
-async function loadTemplates(kind) {
+async function loadTemplates(feat) {
   templateId = null;
-  document.getElementById('tplLabel').textContent = kind === 'headshot' ? 'Headshot style' : 'Clothing style';
+  const kind = `${feat}:${gender}`;
+  document.getElementById('tplLabel').textContent = STYLE[feat];
   tplBox.innerHTML = '<span class="hint">Loading styles…</span>';
   try {
     if (!tplCache[kind]) {
-      const r = await fetch(`/api/templates/${kind}`);  // all feminine styles
+      const r = await fetch(`/api/templates/${feat}?gender=${gender}`);
       if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
       tplCache[kind] = (await r.json()).templates || [];
     }
@@ -174,6 +189,13 @@ document.getElementById('features').onclick = e => {
   showSections();
 };
 
+document.getElementById('gender').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  gender = b.dataset.g;
+  document.querySelectorAll('#gender button').forEach(x => x.classList.toggle('on', x === b));
+  loadTemplates(feature);
+};
+
 document.getElementById('photo').onchange = e => {
   const f = e.target.files[0]; const img = document.getElementById('photoPreview');
   if (f) { img.src = URL.createObjectURL(f); img.classList.remove('hidden'); }
@@ -184,7 +206,7 @@ form.onsubmit = async e => {
   const fd = new FormData(form);
   fd.set('feature', feature);
   if (templateId) fd.set('template_id', templateId);
-  if ((feature === 'headshot' || feature === 'tryon_style') && !templateId) {
+  if (STYLE[feature] && !templateId) {
     statusEl.className = 'status err'; statusEl.textContent = 'Pick a style first.'; return;
   }
   const go = document.getElementById('go');

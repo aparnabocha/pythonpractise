@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import mimetypes
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -32,6 +32,44 @@ class YouCamError(RuntimeError):
 class UploadedFile:
     file_id: str
     file_name: str
+
+
+@dataclass(frozen=True)
+class StyleFeature:
+    """A YouCam feature driven by preset templates (styles)."""
+    label: str
+    template_path: str
+    task: str
+    version: str = "v2.0"
+    file_path: str = "/s2s/v2.0/file"
+    extra: dict = field(default_factory=dict)
+
+
+# Every template-based portrait feature in the YouCam API (verified live 2026-12-15).
+STYLE_FEATURES: dict[str, StyleFeature] = {
+    "headshot": StyleFeature("AI headshot", "/s2s/v2.0/task/template/headshot", "headshot-single",
+                             file_path="/s2s/v2.0/file/headshot"),
+    "studio": StyleFeature("AI studio photo", "/s2s/v2.0/task/template/ai-studio", "ai-studio-single",
+                           file_path="/s2s/v2.0/file/ai-studio"),
+    "avatar": StyleFeature("AI avatar", "/s2s/v2.0/task/template/ai-avatar", "ai-avatar-single",
+                           file_path="/s2s/v2.0/file/ai-avatar"),
+    "hairstyle": StyleFeature("AI hairstyle", "/s2s/v2.1/task/template/hair-transfer", "hair-transfer",
+                              version="v2.1"),
+    # Template try-ons fail without garment_category (verified live).
+    "tryon_style": StyleFeature("Virtual try-on", "/s2s/v2.0/task/template/cloth", "cloth",
+                                extra={"garment_category": "auto"}),
+}
+
+
+def template_gender(t: dict) -> str:
+    """'female', 'male' or 'any', from YouCam's id/category naming."""
+    tid = t.get("id", "").lower()
+    cat = t.get("category_name", "").lower()
+    if tid.startswith("female_") or "feminine" in tid or cat == "female":
+        return "female"
+    if tid.startswith("male_") or tid.startswith("m_") or "masculine" in tid or cat == "male":
+        return "male"
+    return "any"
 
 
 class YouCamClient:
@@ -83,11 +121,11 @@ class YouCamClient:
                 raise YouCamError(f"Upload to signed URL failed: {put.status_code}")
         return UploadedFile(file_id=f["file_id"], file_name=file_name)
 
-    async def run_task(self, feature: str, payload: dict[str, Any]) -> dict[str, Any]:
-        """Start a v2.0 task and poll until it finishes. Returns data.results."""
-        started = await self._request("POST", f"/s2s/v2.0/task/{feature}", json=payload)
+    async def run_task(self, feature: str, payload: dict[str, Any], version: str = "v2.0") -> dict[str, Any]:
+        """Start a task and poll until it finishes. Returns data.results."""
+        started = await self._request("POST", f"/s2s/{version}/task/{feature}", json=payload)
         task_id = started["data"]["task_id"]
-        return await self._poll(f"/s2s/v2.0/task/{feature}/{task_id}")
+        return await self._poll(f"/s2s/{version}/task/{feature}/{task_id}")
 
     async def _poll(self, path: str, params: dict | None = None) -> dict[str, Any]:
         loop = asyncio.get_running_loop()
@@ -105,36 +143,30 @@ class YouCamClient:
             await asyncio.sleep(POLL_INTERVAL_S)
 
     # ---------- features ----------
-    async def list_templates(self, kind: str, page_size: int = 20, starting_token: str | None = None) -> dict:
-        """kind: 'headshot' or 'cloth'. Returns {'templates': [{id,title,thumb,category_name}], 'next_token'}."""
+    async def list_templates(self, style: "StyleFeature", page_size: int = 20, starting_token: str | None = None) -> dict:
         params: dict[str, Any] = {"page_size": page_size}
         if starting_token:
             params["starting_token"] = starting_token
-        return (await self._request("GET", f"/s2s/v2.0/task/template/{kind}", params=params))["data"]
+        return (await self._request("GET", style.template_path, params=params))["data"]
 
-    async def list_all_templates(self, kind: str, max_pages: int = 50) -> list[dict]:
-        """Follow next_token until every template of this kind is fetched."""
+    async def list_all_templates(self, style: "StyleFeature", max_pages: int = 60) -> list[dict]:
+        """Follow next_token until every template is fetched."""
         out: list[dict] = []
         token = None
         for _ in range(max_pages):
-            page = await self.list_templates(kind, starting_token=token)
+            page = await self.list_templates(style, starting_token=token)
             out += page.get("templates", [])
             token = page.get("next_token")
             if not token:
                 break
         return out
 
-    async def try_on_style(self, person: UploadedFile, template_id: str) -> list[str]:
-        """Try on one of YouCam's preset clothing styles (V2.0 templates)."""
-        # The API rejects template try-ons without garment_category (verified live).
-        res = await self.run_task(
-            "cloth", {"src_file_id": person.file_id, "template_id": template_id, "garment_category": "auto"}
-        )
-        return [res["url"]]
-
-    async def headshot(self, photo: UploadedFile, template_id: str) -> list[str]:
-        res = await self.run_task("headshot-single", {"src_file_id": photo.file_id, "template_id": template_id})
-        return [res["url"]]
+    async def run_style(self, style: "StyleFeature", photo: UploadedFile, template_id: str) -> list[str]:
+        payload = {"src_file_id": photo.file_id, "template_id": template_id, **style.extra}
+        res = await self.run_task(style.task, payload, style.version)
+        if isinstance(res, dict) and "url" in res:
+            return [res["url"]]
+        return [o["url"] for o in res.get("output", [])]
 
     async def enhance(self, photo: UploadedFile, scale: int = 2) -> list[str]:
         if scale not in (1, 2, 4):

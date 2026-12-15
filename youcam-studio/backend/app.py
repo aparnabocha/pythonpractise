@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, Response
 
 load_dotenv()  # reads YOUCAM_API_KEY from a local .env file if present
 
-from youcam import UploadedFile, YouCamClient, YouCamError  # noqa: E402
+from youcam import STYLE_FEATURES, UploadedFile, YouCamClient, YouCamError, template_gender  # noqa: E402
 
 HERE = pathlib.Path(__file__).parent
 MAX_BYTES = 10 * 1024 * 1024  # YouCam limit: 10 MB, jpg/png
@@ -50,31 +50,38 @@ def index() -> FileResponse:
     return FileResponse(HERE / "static" / "index.html")
 
 
-def is_feminine(kind: str, t: dict) -> bool:
-    tid = t.get("id", "")
-    if kind == "headshot":
-        return tid.startswith("female_")
-    return "feminine" in tid or t.get("category_name") == "Feminine"
-
-
 _template_cache: dict[str, tuple[float, list[dict]]] = {}
 CACHE_SECONDS = 6 * 3600
 
 
-@app.get("/api/templates/{kind}")
-async def templates(kind: str):
-    """All feminine templates of a kind, across every page, cached for 6 hours."""
-    if kind not in ("headshot", "cloth"):
-        raise HTTPException(404, "Unknown template kind")
-    cached = _template_cache.get(kind)
-    if cached and time.time() - cached[0] < CACHE_SECONDS:
-        return {"templates": cached[1]}
-    try:
-        async with YouCamClient() as yc:
-            items = [t for t in await yc.list_all_templates(kind) if is_feminine(kind, t)]
-    except YouCamError as e:
-        raise HTTPException(502, str(e))
-    _template_cache[kind] = (time.time(), items)
+@app.get("/api/features")
+def features():
+    return {k: v.label for k, v in STYLE_FEATURES.items()}
+
+
+@app.get("/api/templates/{feature}")
+async def templates(feature: str, gender: str = "female"):
+    """Every template of a style feature for one gender, cached for 6 hours."""
+    style = STYLE_FEATURES.get(feature)
+    if not style:
+        raise HTTPException(404, "Unknown feature")
+    cached = _template_cache.get(feature)
+    if not cached or time.time() - cached[0] > CACHE_SECONDS:
+        try:
+            async with YouCamClient() as yc:
+                items = await yc.list_all_templates(style)
+        except YouCamError as e:
+            raise HTTPException(502, str(e))
+        for t in items:
+            t["gender"] = template_gender(t)
+        cached = _template_cache[feature] = (time.time(), items)
+    # The toggle already picks the gender, so "Female"/"Masculine" categories become "Featured".
+    gender_cats = ("female", "male", "feminine", "masculine")
+    items = [
+        {**t, "category_name": "Featured"} if t.get("category_name", "").lower() in gender_cats else t
+        for t in cached[1]
+        if t["gender"] in (gender, "any")
+    ]
     return {"templates": items}
 
 
@@ -101,22 +108,17 @@ async def transform(
 ):
     try:
         async with YouCamClient() as yc:
-            # Headshot uses its own File API path (verified live 2026-12-15).
-            src_path = "/s2s/v2.0/file/headshot" if feature == "headshot" else "/s2s/v2.0/file"
-            src = await _upload(yc, photo, "portrait photo", src_path)
-            if feature == "headshot":
+            style = STYLE_FEATURES.get(feature)
+            src = await _upload(yc, photo, "portrait photo", style.file_path if style else "/s2s/v2.0/file")
+            if style:
                 if not template_id:
-                    raise HTTPException(400, "Pick a headshot style.")
-                urls = await yc.headshot(src, template_id)
+                    raise HTTPException(400, "Pick a style first.")
+                urls = await yc.run_style(style, src, template_id)
             elif feature == "enhance":
                 urls = await yc.enhance(src, scale)
             elif feature == "face_swap":
                 face = await _upload(yc, reference, "face photo")
                 urls = await yc.face_swap(src, face)
-            elif feature == "tryon_style":
-                if not template_id:
-                    raise HTTPException(400, "Pick a clothing style.")
-                urls = await yc.try_on_style(src, template_id)
             elif feature == "tryon_garment":
                 garment = await _upload(yc, reference, "garment photo")
                 urls = await yc.try_on(src, garment, garment_category)
