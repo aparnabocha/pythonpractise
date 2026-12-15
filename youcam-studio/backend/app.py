@@ -1,0 +1,88 @@
+"""YouCam Studio: a simple web app over the YouCam AI API.
+
+Run:  uvicorn app:app --reload   then open http://localhost:8000
+"""
+from __future__ import annotations
+
+import pathlib
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+load_dotenv()  # reads YOUCAM_API_KEY from a local .env file if present
+
+from youcam import UploadedFile, YouCamClient, YouCamError  # noqa: E402
+
+HERE = pathlib.Path(__file__).parent
+MAX_BYTES = 10 * 1024 * 1024  # YouCam limit: 10 MB, jpg/png
+ALLOWED = {"image/jpeg", "image/png"}
+
+app = FastAPI(title="YouCam Studio")
+
+
+@app.get("/")
+def index() -> FileResponse:
+    return FileResponse(HERE / "static" / "index.html")
+
+
+@app.get("/api/templates/{kind}")
+async def templates(kind: str, starting_token: str | None = None):
+    if kind not in ("headshot", "cloth"):
+        raise HTTPException(404, "Unknown template kind")
+    try:
+        async with YouCamClient() as yc:
+            return await yc.list_templates(kind, starting_token=starting_token)
+    except YouCamError as e:
+        raise HTTPException(502, str(e))
+
+
+async def _upload(yc: YouCamClient, f: UploadFile | None, label: str) -> UploadedFile:
+    if f is None or not f.filename:
+        raise HTTPException(400, f"Please upload the {label}.")
+    if f.content_type not in ALLOWED:
+        raise HTTPException(400, f"The {label} must be a JPG or PNG.")
+    data = await f.read()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(400, f"The {label} must be under 10 MB.")
+    return await yc.upload(data, f.filename)
+
+
+@app.post("/api/transform")
+async def transform(
+    feature: str = Form(...),
+    photo: UploadFile = File(...),
+    reference: UploadFile | None = File(None),  # face (face swap) or garment (try-on)
+    bottom: UploadFile | None = File(None),  # mix & match bottom garment
+    template_id: str | None = Form(None),
+    garment_category: str = Form("auto"),
+    scale: int = Form(2),
+):
+    try:
+        async with YouCamClient() as yc:
+            src = await _upload(yc, photo, "portrait photo")
+            if feature == "headshot":
+                if not template_id:
+                    raise HTTPException(400, "Pick a headshot style.")
+                urls = await yc.headshot(src, template_id)
+            elif feature == "enhance":
+                urls = await yc.enhance(src, scale)
+            elif feature == "face_swap":
+                face = await _upload(yc, reference, "face photo")
+                urls = await yc.face_swap(src, face)
+            elif feature == "tryon_style":
+                if not template_id:
+                    raise HTTPException(400, "Pick a clothing style.")
+                urls = await yc.try_on_style(src, template_id)
+            elif feature == "tryon_garment":
+                garment = await _upload(yc, reference, "garment photo")
+                urls = await yc.try_on(src, garment, garment_category)
+            elif feature == "mix_match":
+                top = await _upload(yc, reference, "top garment photo")
+                bot = await _upload(yc, bottom, "bottom garment photo")
+                urls = await yc.mix_and_match(src, top, bot)
+            else:
+                raise HTTPException(400, f"Unknown feature: {feature}")
+    except YouCamError as e:
+        raise HTTPException(502, str(e))
+    return {"urls": urls}

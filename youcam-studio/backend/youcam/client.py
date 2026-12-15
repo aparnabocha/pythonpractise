@@ -1,0 +1,182 @@
+"""Minimal async client for the YouCam (Perfect Corp) AI API.
+
+Every feature follows the same flow:
+  1. POST /s2s/v2.0/file           -> get file_id + signed upload URL
+  2. PUT bytes to the signed URL
+  3. POST /s2s/v2.0/task/<feature> -> task_id
+  4. GET  /s2s/v2.0/task/<feature>/<task_id> until success/error
+
+The API key is read from the YOUCAM_API_KEY environment variable and never
+leaves the server. Docs: https://docs.perfectcorp.com/
+"""
+from __future__ import annotations
+
+import asyncio
+import mimetypes
+import os
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+BASE_URL = os.getenv("YOUCAM_BASE_URL", "https://yce-api-01.makeupar.com")
+POLL_INTERVAL_S = 3.0
+POLL_TIMEOUT_S = 300.0
+
+
+class YouCamError(RuntimeError):
+    pass
+
+
+@dataclass
+class UploadedFile:
+    file_id: str
+    file_name: str
+
+
+class YouCamClient:
+    def __init__(self, api_key: str | None = None, base_url: str = BASE_URL):
+        key = api_key or os.getenv("YOUCAM_API_KEY")
+        if not key:
+            raise YouCamError("Set the YOUCAM_API_KEY environment variable.")
+        self._http = httpx.AsyncClient(
+            base_url=base_url,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=60,
+        )
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    async def __aenter__(self) -> "YouCamClient":
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        await self.aclose()
+
+    # ---------- low level ----------
+    async def _request(self, method: str, path: str, **kw) -> dict[str, Any]:
+        r = await self._http.request(method, path, **kw)
+        try:
+            body = r.json()
+        except ValueError:
+            body = {"raw": r.text}
+        if r.status_code >= 400:
+            code = body.get("error_code") or body.get("error") or r.status_code
+            raise YouCamError(f"{method} {path} failed: {code} {body.get('error_message', '')}".strip())
+        return body
+
+    async def upload(self, data: bytes, file_name: str, file_path: str = "/s2s/v2.0/file") -> UploadedFile:
+        """Upload image bytes. Some features use a feature-specific path
+        such as /s2s/v2.0/file/headshot."""
+        content_type = mimetypes.guess_type(file_name)[0] or "image/jpeg"
+        body = await self._request(
+            "POST",
+            file_path,
+            json={"files": [{"content_type": content_type, "file_name": file_name, "file_size": len(data)}]},
+        )
+        f = body["data"]["files"][0]
+        req = f["requests"][0]
+        async with httpx.AsyncClient(timeout=120) as raw:
+            put = await raw.request(req.get("method", "PUT"), req["url"], headers=req.get("headers", {}), content=data)
+            if put.status_code >= 400:
+                raise YouCamError(f"Upload to signed URL failed: {put.status_code}")
+        return UploadedFile(file_id=f["file_id"], file_name=file_name)
+
+    async def run_task(self, feature: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """Start a v2.0 task and poll until it finishes. Returns data.results."""
+        started = await self._request("POST", f"/s2s/v2.0/task/{feature}", json=payload)
+        task_id = started["data"]["task_id"]
+        return await self._poll(f"/s2s/v2.0/task/{feature}/{task_id}")
+
+    async def _poll(self, path: str, params: dict | None = None) -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + POLL_TIMEOUT_S
+        while True:
+            body = await self._request("GET", path, params=params)
+            data = body.get("data", {})
+            status = data.get("task_status")
+            if status == "success":
+                return data.get("results", data)
+            if status == "error":
+                raise YouCamError(f"Task failed: {data.get('error')} {data.get('error_message', '')}")
+            if loop.time() > deadline:
+                raise YouCamError("Timed out waiting for task.")
+            await asyncio.sleep(POLL_INTERVAL_S)
+
+    # ---------- features ----------
+    async def list_templates(self, kind: str, page_size: int = 20, starting_token: str | None = None) -> dict:
+        """kind: 'headshot' or 'cloth'. Returns {'templates': [{id,title,thumb,category_name}], 'next_token'}."""
+        params: dict[str, Any] = {"page_size": page_size}
+        if starting_token:
+            params["starting_token"] = starting_token
+        return (await self._request("GET", f"/s2s/v2.0/task/template/{kind}", params=params))["data"]
+
+    async def try_on_style(self, person: UploadedFile, template_id: str) -> list[str]:
+        """Try on one of YouCam's preset clothing styles (V2.0 templates)."""
+        res = await self.run_task("cloth", {"src_file_id": person.file_id, "template_id": template_id})
+        return [res["url"]]
+
+    async def headshot(self, photo: UploadedFile, template_id: str) -> list[str]:
+        res = await self.run_task("headshot-single", {"src_file_id": photo.file_id, "template_id": template_id})
+        return [res["url"]]
+
+    async def enhance(self, photo: UploadedFile, scale: int = 2) -> list[str]:
+        if scale not in (1, 2, 4):
+            raise YouCamError("scale must be 1, 2 or 4")
+        res = await self.run_task("enhance", {"src_file_id": photo.file_id, "scale": scale})
+        return [res["url"]]
+
+    async def try_on(
+        self,
+        person: UploadedFile,
+        garment: UploadedFile,
+        garment_category: str = "auto",
+        change_shoes: bool = True,
+    ) -> list[str]:
+        """garment_category: full_body, upper_body, lower_body, outer, shoes, auto."""
+        res = await self.run_task(
+            "cloth-v4",
+            {
+                "src_file_id": person.file_id,
+                "ref_file_id": garment.file_id,
+                "garment_category": garment_category,
+                "change_shoes": change_shoes,
+            },
+        )
+        return [res["url"]]
+
+    async def mix_and_match(self, person: UploadedFile, top: UploadedFile, bottom: UploadedFile) -> list[str]:
+        """Interim mix & match: try on the bottom, then the top on that result.
+        Swap for YouCam's dedicated Outfit Mix & Match endpoint once confirmed."""
+        step1_url = (await self.try_on(person, bottom, "lower_body"))[0]
+        res = await self.run_task(
+            "cloth-v4",
+            {"src_file_url": step1_url, "ref_file_id": top.file_id, "garment_category": "upper_body"},
+        )
+        return [res["url"]]
+
+    async def face_swap(self, target: UploadedFile, face: UploadedFile) -> list[str]:
+        """Put the face from `face` onto the first face found in `target`.
+        Face swap uses the request_id/payload format and query-string polling."""
+        pre = await self._request(
+            "POST",
+            "/s2s/v2.0/task/face-swap/pre-process",
+            json={"request_id": 0, "payload": {"file_sets": {"src_ids": [target.file_id]}, "actions": [{"id": 0}]}},
+        )
+        await self._poll("/s2s/v2.0/task/face-swap/pre-process", params={"task_id": pre["data"]["task_id"]})
+        started = await self._request(
+            "POST",
+            "/s2s/v2.0/task/face-swap",
+            json={
+                "request_id": 0,
+                "payload": {
+                    "file_sets": {"src_ids": [target.file_id], "ref_ids": [face.file_id]},
+                    "actions": [{"id": 0, "params": {"face_mapping": [{"position": 0, "index": 0}]}}],
+                },
+            },
+        )
+        res = await self._poll("/s2s/v2.0/task/face-swap", params={"task_id": started["data"]["task_id"]})
+        if isinstance(res, dict) and "url" in res:
+            return [res["url"]]
+        return [o["url"] for o in res.get("output", res if isinstance(res, list) else [])]
